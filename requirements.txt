@@ -1,0 +1,3 @@
+requests
+meshtastic
+python-dotenv
