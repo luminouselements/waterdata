@@ -52,8 +52,8 @@ already set by the process take precedence. Never commit `.env`.
 | `USGS_PARAMETER_CODE` | `00065` | USGS parameter to query. `00065` is gage height. |
 | `USGS_WARNING_THRESHOLD` | `3.5` | Minimum reading that triggers an alert. |
 | `USGS_SEVERE_THRESHOLD` | `5.0` | Reading at which the message is labeled severe. |
-| `MESHTASTIC_NODE_IP` | `192.0.2.1` | Node host name or IP address; replace the documentation-only default. |
-| `MESHTASTIC_CHANNEL` | `2` | Meshtastic channel index. |
+| `MESHTASTIC_NODE_IP` | `192.168.1.1` | Node host name or IP address; replace the documentation-only default. |
+| `MESHTASTIC_CHANNEL` | `0` | Meshtastic channel index. |
 | `INTERFACE_STABILIZATION_DELAY` | `3` | Seconds to wait after opening the node connection. |
 | `RADIO_BUFFER_CLEAR_DELAY` | `6` | Seconds to wait between broadcasts. |
 | `MAX_MESSAGE_LENGTH` | `200` | Maximum UTF-8 bytes in an alert message. |
@@ -150,15 +150,6 @@ The schedule you supplied has these start patterns and lock behavior:
 
 | Job | Starts | Coordination |
 | --- | --- | --- |
-| Weather | Hourly at `:00` | External `flock` |
-| NOAA | Every 5 minutes at `:01`, `:06`, etc. | Internal non-blocking lock |
-| Earthquakes | Every 5 minutes at `:02`, `:07`, etc. | External `flock` |
-| Eqmatrix | Every 5 minutes at `:03`, `:08`, etc. | External `flock` |
-| Volcano | Every 5 minutes at `:04`, `:09`, etc. | External `flock` |
-| Space weather | Every 5 minutes at `:00`, `:05`, etc. | Internal non-blocking lock |
-| Tsunami | Every 10 minutes | External `flock` |
-| NASA NEO | At `00:08`, `06:08`, `12:08`, `18:08` | External `flock` |
-| Announcer | At `00:09` and `12:09` | External `flock` |
 | Water data | Every 10 minutes at `:06`, `:16`, etc. in the example above | Internal non-blocking lock |
 
 Scheduling checks for the crontab shown in deployment:
@@ -171,8 +162,6 @@ Scheduling checks for the crontab shown in deployment:
   spend up to about 80 seconds retrying each of its two default sites.
 - Check logs and exit statuses for lock timeouts and `timeout` exits (status
   124); a staggered start time alone does not prevent runtime overlap.
-- The announcer comment says every six hours, but `9 */12 * * *` runs at 00:09
-  and 12:09. If six-hourly is intended, use `9 */6 * * *`.
 - Verify paths and capitalization against the Linux deployment; paths are
   case-sensitive.
 
