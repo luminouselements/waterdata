@@ -191,15 +191,6 @@ The schedule you supplied has these start patterns and lock behavior:
 
 | Job | Starts | Coordination |
 | --- | --- | --- |
-| Weather | Hourly at `:00` | External `flock` |
-| NOAA | Every 5 minutes at `:01`, `:06`, etc. | Internal non-blocking lock |
-| Earthquakes | Every 5 minutes at `:02`, `:07`, etc. | External `flock` |
-| Eqmatrix | Every 5 minutes at `:03`, `:08`, etc. | External `flock` |
-| Volcano | Every 5 minutes at `:04`, `:09`, etc. | External `flock` |
-| Space weather | Every 5 minutes at `:00`, `:05`, etc. | Internal non-blocking lock |
-| Tsunami | Every 10 minutes | External `flock` |
-| NASA NEO | At `00:08`, `06:08`, `12:08`, `18:08` | External `flock` |
-| Announcer | At `00:09` and `12:09` | External `flock` |
 | Water data | Every 10 minutes at `:06`, `:16`, etc. in the example above | Internal non-blocking lock |
 
 Scheduling checks for the crontab shown in deployment:
@@ -212,8 +203,6 @@ Scheduling checks for the crontab shown in deployment:
   broadcasts. Review retry settings if adding many manual sites.
 - Check logs and exit statuses for lock timeouts and `timeout` exits (status
   124); a staggered start time alone does not prevent runtime overlap.
-- The announcer comment says every six hours, but `9 */12 * * *` runs at 00:09
-  and 12:09. If six-hourly is intended, use `9 */6 * * *`.
 - Verify paths and capitalization against the Linux deployment; paths are
   case-sensitive.
 
