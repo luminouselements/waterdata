@@ -4,7 +4,7 @@ import time
 import logging
 import atexit
 import random
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 try:
     import fcntl
@@ -38,27 +38,91 @@ USGS_API_KEY = os.environ.get("USGS_API_KEY")
 if not USGS_API_KEY:
     raise SystemExit("Missing required configuration: USGS_API_KEY")
 
-# Comma-separated monitoring location IDs (e.g., Old Tampa Bay, Hillsborough River)
+# Explicit sites outside the dynamic county discovery.
 USGS_SITES = [
     s.strip()
-    for s in os.environ.get("USGS_SITES", "USGS-02306647,USGS-02304500").split(",")
+    for s in os.environ.get("USGS_SITES", "USGS-02307498").split(",")
     if s.strip()
 ]
 
-# Parameter 00065 = Gage height (ft), 00060 = Discharge (cfs)
+# Parameter 00065 is the default gage-height parameter.
 USGS_PARAMETER_CODE = os.environ.get("USGS_PARAMETER_CODE", "00065")
+USGS_DISCOVERY_STATE_CODE = os.environ.get("USGS_DISCOVERY_STATE_CODE", "12")
+USGS_DISCOVERY_COUNTY_CODE = os.environ.get("USGS_DISCOVERY_COUNTY_CODE", "057")
+USGS_DISCOVERY_DAYS = int(os.environ.get("USGS_DISCOVERY_DAYS", "120"))
+USGS_DISCOVERY_PAGE_SIZE = 10000
 
-# Alert Thresholds (triggers alert only when value >= WARNING_THRESHOLD)
-WARNING_THRESHOLD = float(os.environ.get("USGS_WARNING_THRESHOLD", "3.5"))
-SEVERE_THRESHOLD = float(os.environ.get("USGS_SEVERE_THRESHOLD", "5.0"))
-
-USGS_BASE_URL = "https://api.waterdata.usgs.gov/ogcapi/v1/collections/continuous/items"
-
-# Friendly site names for compact Meshtastic display
-SITE_LABELS = {
-    "USGS-02306647": "Old Tampa Bay (Safety Harbor)",
-    "USGS-02304500": "Hillsborough R. (Tampa)",
+SITE_CONFIG = {
+    "USGS-02306647": {
+        "label": "Sweetwater Crk (Tampa)",
+        "warn": 15.0,
+        "severe": 16.5,
+    },
+    "USGS-02304500": {
+        "label": "Hillsborough R. (Tampa Dam)",
+        "warn": 23.0,
+        "severe": 24.0,
+    },
+    "USGS-02303330": {
+        "label": "Hillsborough R. (Morris Br)",
+        "warn": 30.5,
+        "severe": 32.0,
+    },
+    "USGS-02303000": {
+        "label": "Hillsborough R. (Zephyrhills)",
+        "warn": 8.0,
+        "severe": 10.0,
+    },
+    "USGS-02301500": {
+        "label": "Alafia R. (Lithia)",
+        "warn": 13.0,
+        "severe": 16.0,
+    },
+    "USGS-02300500": {
+        "label": "Little Manatee R. (Wimauma)",
+        "warn": 9.5,
+        "severe": 11.0,
+    },
+    "USGS-02301718": {
+        "label": "Alafia R. (Riverview)",
+        "warn": 4.5,
+        "severe": 6.0,
+    },
+    "USGS-02307000": {
+        "label": "Rocky Crk (Sulphur Springs)",
+        "warn": 7.5,
+        "severe": 9.0,
+    },
+    "USGS-02306654": {
+        "label": "Henry St Canal (Tampa)",
+        "warn": 4.5,
+        "severe": 6.0,
+    },
+    "USGS-02301740": {
+        "label": "N. Archie Crk (Progress Blvd)",
+        "warn": 5.0,
+        "severe": 6.5,
+    },
+    "USGS-02300554": {
+        "label": "Little Manatee (Shell Pt)",
+        "warn": 3.5,
+        "severe": 5.0,
+    },
+    "USGS-02307498": {
+        "label": "Lake Tarpon Canal (S-551)",
+        "warn": 3.5,
+        "severe": 5.0,
+        "parameter_code": "63160",
+        "series_labels": {
+            "f38a57ccac5a426e8388b8507fa9bbce": "above structure",
+            "c26ccd8dfe3c4b91918bb37662711683": "below structure",
+        },
+    },
 }
+
+USGS_BASE_URL = (
+    "https://api.waterdata.usgs.gov/ogcapi/v1/collections/latest-continuous/items"
+)
 
 # Meshtastic Configuration
 NODE_IP = os.environ.get("MESHTASTIC_NODE_IP", "192.168.50.49")
@@ -225,18 +289,11 @@ def save_processed_alert(alert_id):
         logging.error(f"Error updating cache: {e}")
 
 
-def fetch_site_reading(site_id):
+def fetch_usgs_data(params, request_name):
     headers = {
         "Accept": "application/geo+json",
         "X-Api-Key": USGS_API_KEY,
         "User-Agent": "MeshtasticAlertBot/1.1",
-    }
-    params = {
-        "monitoring_location_id": site_id,
-        "parameter_code": USGS_PARAMETER_CODE,
-        "limit": 1,
-        "sortby": "-time",
-        "f": "json",
     }
 
     for attempt in range(1, USGS_RETRIES + 1):
@@ -248,12 +305,13 @@ def fetch_site_reading(site_id):
                 timeout=10,
             )
             response.raise_for_status()
-            logging.info(f"Fetched {site_id} on attempt {attempt}")
+            logging.info(f"Fetched {request_name} on attempt {attempt}")
             return response.json()
 
         except Exception as e:
             logging.warning(
-                f"USGS fetch for {site_id} attempt {attempt}/{USGS_RETRIES} failed: {e}"
+                f"USGS fetch for {request_name} attempt "
+                f"{attempt}/{USGS_RETRIES} failed: {e}"
             )
             if attempt < USGS_RETRIES:
                 base_delay = min(
@@ -266,8 +324,158 @@ def fetch_site_reading(site_id):
                 )
                 time.sleep(max(1, base_delay + jitter))
 
-    logging.error(f"USGS fetch for {site_id} failed after all retries.")
+    logging.error(f"USGS fetch for {request_name} failed after all retries.")
     return None
+
+
+def discovery_time_window():
+    start = datetime.now(timezone.utc) - timedelta(days=USGS_DISCOVERY_DAYS)
+    return f"{start.isoformat().replace('+00:00', 'Z')}/.."
+
+
+def observation_time_key(properties):
+    time_value = properties.get("time")
+    if not time_value:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    try:
+        timestamp = datetime.fromisoformat(time_value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.astimezone(timezone.utc)
+
+
+def keep_latest_reading(readings, site_id, properties):
+    series_labels = SITE_CONFIG.get(site_id, {}).get("series_labels", {})
+    time_series_id = properties.get("time_series_id")
+    reading_key = (
+        f"{site_id}:{time_series_id}"
+        if time_series_id in series_labels
+        else site_id
+    )
+    current = readings.get(reading_key)
+    if current is None or (
+        observation_time_key(properties) > observation_time_key(current)
+    ):
+        readings[reading_key] = properties
+
+
+def is_configured_time_series(site_id, properties):
+    series_labels = SITE_CONFIG.get(site_id, {}).get("series_labels", {})
+    return not series_labels or properties.get("time_series_id") in series_labels
+
+
+def fetch_site_reading(site_id, parameter_code):
+    params = {
+        "monitoring_location_id": site_id,
+        "parameter_code": parameter_code,
+        "time": discovery_time_window(),
+        "limit": USGS_DISCOVERY_PAGE_SIZE,
+        "f": "json",
+    }
+    return fetch_usgs_data(params, site_id)
+
+
+def discover_active_site_readings():
+    params = {
+        "state_code": USGS_DISCOVERY_STATE_CODE,
+        "county_code": USGS_DISCOVERY_COUNTY_CODE,
+        "time": discovery_time_window(),
+        "limit": USGS_DISCOVERY_PAGE_SIZE,
+        "offset": 0,
+        "properties": (
+            "time_series_id,monitoring_location_id,monitoring_location_name,"
+            "parameter_code,time,value,unit_of_measure"
+        ),
+        "f": "json",
+    }
+    readings = {}
+    unconfigured_sites = {}
+
+    while True:
+        page = fetch_usgs_data(
+            params,
+            f"active sites in county {USGS_DISCOVERY_COUNTY_CODE}",
+        )
+        if page is None:
+            return None
+
+        features = page.get("features")
+        if not isinstance(features, list):
+            logging.error("USGS discovery response is missing its features array.")
+            return None
+
+        for feature in features:
+            properties = feature.get("properties") or {}
+            site_id = properties.get("monitoring_location_id")
+            if not site_id:
+                continue
+
+            config = SITE_CONFIG.get(site_id)
+            parameter_code = str(properties.get("parameter_code", ""))
+            if config is None:
+                if parameter_code == USGS_PARAMETER_CODE:
+                    unconfigured_sites.setdefault(
+                        site_id,
+                        properties.get("monitoring_location_name", ""),
+                    )
+                continue
+
+            expected_parameter = str(
+                config.get("parameter_code", USGS_PARAMETER_CODE)
+            )
+            if (
+                parameter_code == expected_parameter
+                and is_configured_time_series(site_id, properties)
+            ):
+                keep_latest_reading(readings, site_id, properties)
+
+        if len(features) < USGS_DISCOVERY_PAGE_SIZE:
+            break
+        params["offset"] += len(features)
+
+    if unconfigured_sites:
+        site_descriptions = [
+            f"{site_id} ({name})" if name else site_id
+            for site_id, name in sorted(unconfigured_sites.items())
+        ]
+        logging.warning(
+            "Discovered active sites without configured alert thresholds; "
+            "skipping them: %s",
+            ", ".join(site_descriptions),
+        )
+
+    for site_id in USGS_SITES:
+        config = SITE_CONFIG.get(site_id)
+        if config is None:
+            logging.warning(
+                "Skipping explicitly configured site %s because SITE_CONFIG "
+                "has no label and thresholds.",
+                site_id,
+            )
+            continue
+        if site_id in readings:
+            continue
+
+        parameter_code = str(config.get("parameter_code", USGS_PARAMETER_CODE))
+        data = fetch_site_reading(site_id, parameter_code)
+        if not data or not isinstance(data.get("features"), list):
+            continue
+        for feature in data["features"]:
+            properties = feature.get("properties") or {}
+            if (
+                str(properties.get("parameter_code", "")) == parameter_code
+                and is_configured_time_series(site_id, properties)
+            ):
+                keep_latest_reading(readings, site_id, properties)
+
+    logging.info(
+        "Selected %d configured active site(s) with readings from the last %d days.",
+        len(readings),
+        USGS_DISCOVERY_DAYS,
+    )
+    return readings
 
 
 def parse_to_short_date(iso_str):
@@ -298,25 +506,35 @@ def format_alert_message(properties):
     raw_val = properties.get("value")
     unit = properties.get("unit_of_measure", "ft")
     time_str = properties.get("time", "")
+    config = SITE_CONFIG.get(site_id)
+    if config is None:
+        raise ValueError(f"No alert configuration for USGS site {site_id}")
+    warning_threshold = config["warn"]
+    severe_threshold = config["severe"]
 
     try:
         val = float(raw_val)
     except (TypeError, ValueError):
         val = 0.0
 
-    is_severe = val >= SEVERE_THRESHOLD
+    is_severe = val >= severe_threshold
     sev_emoji = "🚨" if is_severe else "⚠️"
     level_label = "High Water Warning" if is_severe else "Elevated Water Advisory"
 
-    short_area = SITE_LABELS.get(site_id, site_id)
+    short_area = config["label"]
     if len(short_area) > 30:
         short_area = short_area[:27] + "..."
+    series_label = config.get("series_labels", {}).get(
+        properties.get("time_series_id")
+    )
+    series_message = f"↕ {series_label}\n" if series_label else ""
 
-    threshold_used = SEVERE_THRESHOLD if is_severe else WARNING_THRESHOLD
+    threshold_used = severe_threshold if is_severe else warning_threshold
 
     full_message = (
         f"{sev_emoji} USGS {level_label}\n"
         f"📍 {short_area}\n"
+        f"{series_message}"
         f"📅 Observed {parse_to_short_date(time_str)}\n"
         f"ⓘ Gage: {val:.2f} {unit} (Alert >= {threshold_used:.1f} {unit})"
     )
@@ -331,46 +549,52 @@ def main():
     atexit.register(release_lock)
 
     try:
-        if not acquire_global_mutex():
-            return
-
-        atexit.register(release_global_mutex)
-
         if meshtastic is None:
             logging.error("Meshtastic library is not available; cannot broadcast alerts.")
             return
 
         processed = load_processed_alerts()
         new_alerts = []
+        readings = discover_active_site_readings()
+        if readings is None:
+            logging.error("County site discovery failed; skipping this run.")
+            return
 
-        for site_id in USGS_SITES:
-            data = fetch_site_reading(site_id)
-            if not data or "features" not in data:
+        for props in readings.values():
+            site_id = props.get("monitoring_location_id")
+            if site_id not in SITE_CONFIG:
+                continue
+            warning_threshold = SITE_CONFIG[site_id]["warn"]
+            obs_time = props.get("time", "")
+            raw_val = props.get("value")
+
+            try:
+                val = float(raw_val)
+            except (TypeError, ValueError):
                 continue
 
-            for feature in data.get("features", []):
-                props = feature.get("properties") or {}
-                obs_time = props.get("time", "")
-                raw_val = props.get("value")
+            if val < warning_threshold:
+                logging.info(
+                    f"{site_id} at {val} ft is below threshold ({warning_threshold} ft)."
+                )
+                continue
 
-                try:
-                    val = float(raw_val)
-                except (TypeError, ValueError):
-                    continue
-
-                if val < WARNING_THRESHOLD:
-                    logging.info(
-                        f"{site_id} at {val} ft is below threshold ({WARNING_THRESHOLD} ft)."
-                    )
-                    continue
-
-                # Deduplicate by site + observation timestamp
+            # Keep separately configured time series independently deduplicated.
+            series_id = props.get("time_series_id")
+            if series_id in SITE_CONFIG[site_id].get("series_labels", {}):
+                alert_id = f"{site_id}:{series_id}:{obs_time}"
+            else:
                 alert_id = f"{site_id}:{obs_time}"
-                if alert_id not in processed:
-                    new_alerts.append((alert_id, props))
+            if alert_id not in processed:
+                new_alerts.append((alert_id, props))
 
         if not new_alerts:
             return
+
+        if not acquire_global_mutex():
+            return
+
+        atexit.register(release_global_mutex)
 
         interface = meshtastic.tcp_interface.TCPInterface(hostname=NODE_IP)
 
