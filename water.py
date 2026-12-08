@@ -329,7 +329,9 @@ def fetch_usgs_data(params, request_name):
 
 
 def discovery_time_window():
-    start = datetime.now(timezone.utc) - timedelta(days=USGS_DISCOVERY_DAYS)
+    start = (
+        datetime.now(timezone.utc) - timedelta(days=USGS_DISCOVERY_DAYS)
+    ).replace(microsecond=0)
     return f"{start.isoformat().replace('+00:00', 'Z')}/.."
 
 
@@ -385,13 +387,13 @@ def discover_active_site_readings():
         "limit": USGS_DISCOVERY_PAGE_SIZE,
         "offset": 0,
         "properties": (
-            "time_series_id,monitoring_location_id,monitoring_location_name,"
-            "parameter_code,time,value,unit_of_measure"
+            "time_series_id,monitoring_location_id,parameter_code,"
+            "time,value,unit_of_measure"
         ),
         "f": "json",
     }
     readings = {}
-    unconfigured_sites = {}
+    unconfigured_sites = set()
 
     while True:
         page = fetch_usgs_data(
@@ -416,10 +418,7 @@ def discover_active_site_readings():
             parameter_code = str(properties.get("parameter_code", ""))
             if config is None:
                 if parameter_code == USGS_PARAMETER_CODE:
-                    unconfigured_sites.setdefault(
-                        site_id,
-                        properties.get("monitoring_location_name", ""),
-                    )
+                    unconfigured_sites.add(site_id)
                 continue
 
             expected_parameter = str(
@@ -436,14 +435,10 @@ def discover_active_site_readings():
         params["offset"] += len(features)
 
     if unconfigured_sites:
-        site_descriptions = [
-            f"{site_id} ({name})" if name else site_id
-            for site_id, name in sorted(unconfigured_sites.items())
-        ]
         logging.warning(
             "Discovered active sites without configured alert thresholds; "
             "skipping them: %s",
-            ", ".join(site_descriptions),
+            ", ".join(sorted(unconfigured_sites)),
         )
 
     for site_id in USGS_SITES:
