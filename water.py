@@ -4,6 +4,7 @@ import time
 import logging
 import atexit
 import random
+import argparse
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -496,7 +497,7 @@ def truncate_utf8_bytes(text, max_bytes):
     return trimmed + "..."
 
 
-def format_alert_message(properties):
+def _format_level_message(properties, header=None):
     site_id = properties.get("monitoring_location_id", "USGS")
     raw_val = properties.get("value")
     unit = properties.get("unit_of_measure", "ft")
@@ -513,8 +514,12 @@ def format_alert_message(properties):
         val = 0.0
 
     is_severe = val >= severe_threshold
-    sev_emoji = "🚨" if is_severe else "⚠️"
-    level_label = "High Water Warning" if is_severe else "Elevated Water Advisory"
+    if header is None:
+        sev_emoji = "🚨" if is_severe else "⚠️"
+        level_label = (
+            "High Water Warning" if is_severe else "Elevated Water Advisory"
+        )
+        header = f"{sev_emoji} USGS {level_label}"
 
     short_area = config["label"]
     if len(short_area) > 30:
@@ -527,7 +532,7 @@ def format_alert_message(properties):
     threshold_used = severe_threshold if is_severe else warning_threshold
 
     full_message = (
-        f"{sev_emoji} USGS {level_label}\n"
+        f"{header}\n"
         f"📍 {short_area}\n"
         f"{series_message}"
         f"📅 Observed {parse_to_short_date(time_str)}\n"
@@ -537,7 +542,29 @@ def format_alert_message(properties):
     return truncate_utf8_bytes(full_message, MAX_MESSAGE_BYTES)
 
 
-def main():
+def format_alert_message(properties):
+    return _format_level_message(properties)
+
+
+def format_check_message(properties):
+    return _format_level_message(properties, "✅️ USGS Water Lvl Check")
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Send USGS water alerts or a manual current-level check."
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="send current levels for all discovered configured locations",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+
     if not acquire_lock():
         return
 
@@ -548,8 +575,8 @@ def main():
             logging.error("Meshtastic library is not available; cannot broadcast alerts.")
             return
 
-        processed = load_processed_alerts()
-        new_alerts = []
+        processed = set() if args.check else load_processed_alerts()
+        messages = []
         readings = discover_active_site_readings()
         if readings is None:
             logging.error("County site discovery failed; skipping this run.")
@@ -568,10 +595,14 @@ def main():
             except (TypeError, ValueError):
                 continue
 
-            if val < warning_threshold:
+            if not args.check and val < warning_threshold:
                 logging.info(
                     f"{site_id} at {val} ft is below threshold ({warning_threshold} ft)."
                 )
+                continue
+
+            if args.check:
+                messages.append((None, props))
                 continue
 
             # Keep separately configured time series independently deduplicated.
@@ -581,9 +612,9 @@ def main():
             else:
                 alert_id = f"{site_id}:{obs_time}"
             if alert_id not in processed:
-                new_alerts.append((alert_id, props))
+                messages.append((alert_id, props))
 
-        if not new_alerts:
+        if not messages:
             return
 
         if not acquire_global_mutex():
@@ -596,16 +627,21 @@ def main():
         try:
             time.sleep(STABILIZATION_TIME)
 
-            for alert_id, props in new_alerts:
-                msg = format_alert_message(props)
-                logging.info(f"Broadcasting {alert_id}: {msg!r}")
+            for alert_id, props in messages:
+                if args.check:
+                    msg = format_check_message(props)
+                    logging.info(f"Broadcasting level check: {msg!r}")
+                else:
+                    msg = format_alert_message(props)
+                    logging.info(f"Broadcasting {alert_id}: {msg!r}")
 
                 interface.sendText(
                     text=msg,
                     channelIndex=CHANNEL_INDEX,
                 )
 
-                save_processed_alert(alert_id)
+                if not args.check:
+                    save_processed_alert(alert_id)
                 time.sleep(BUFFER_CLEAR_TIME)
 
         finally:
