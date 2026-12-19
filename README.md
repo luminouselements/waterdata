@@ -55,6 +55,7 @@ already set by the process take precedence. Never commit `.env`.
 | `USGS_PARAMETER_CODE` | `00065` | Default USGS parameter; `00065` is gage height. |
 | `MESHTASTIC_NODE_IP` | `192.0.2.1` | Node host name or IP address; replace the documentation-only default. |
 | `MESHTASTIC_CHANNEL` | `2` | Meshtastic channel index. |
+| `MESHTASTIC_CONNECTION_TIMEOUT` | `10` | Seconds to wait for the initial TCP connection to the node. |
 | `INTERFACE_STABILIZATION_DELAY` | `3` | Seconds to wait after opening the node connection. |
 | `RADIO_BUFFER_CLEAR_DELAY` | `6` | Seconds to wait between broadcasts. |
 | `MAX_MESSAGE_LENGTH` | `200` | Maximum UTF-8 bytes in an alert message. |

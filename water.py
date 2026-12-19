@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import os
+import socket
 import time
 import logging
 import atexit
@@ -128,6 +129,9 @@ USGS_BASE_URL = (
 # Meshtastic Configuration
 NODE_IP = os.environ.get("MESHTASTIC_NODE_IP", "192.168.50.49")
 CHANNEL_INDEX = int(os.environ.get("MESHTASTIC_CHANNEL", "5"))
+MESHTASTIC_CONNECTION_TIMEOUT = float(
+    os.environ.get("MESHTASTIC_CONNECTION_TIMEOUT", "10")
+)
 
 # Timing Configuration
 STABILIZATION_TIME = int(os.environ.get("INTERFACE_STABILIZATION_DELAY", "3"))
@@ -562,6 +566,23 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
+def create_meshtastic_interface():
+    class TimeoutTCPInterface(meshtastic.tcp_interface.TCPInterface):
+        def myConnect(self):
+            self.socket = socket.create_connection(
+                (self.hostname, self.portNumber),
+                timeout=MESHTASTIC_CONNECTION_TIMEOUT,
+            )
+
+    logging.info(
+        "Connecting to Meshtastic node %s:%d (timeout %.1fs).",
+        NODE_IP,
+        4403,
+        MESHTASTIC_CONNECTION_TIMEOUT,
+    )
+    return TimeoutTCPInterface(hostname=NODE_IP)
+
+
 def main(argv=None):
     args = parse_args(argv)
 
@@ -622,7 +643,7 @@ def main(argv=None):
 
         atexit.register(release_global_mutex)
 
-        interface = meshtastic.tcp_interface.TCPInterface(hostname=NODE_IP)
+        interface = create_meshtastic_interface()
 
         try:
             time.sleep(STABILIZATION_TIME)
