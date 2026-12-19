@@ -573,6 +573,11 @@ def parse_args(argv=None):
         action="store_true",
         help="send current levels for all discovered configured locations",
     )
+    parser.add_argument(
+        "--channel",
+        type=int,
+        help="Meshtastic channel index for this run (overrides MESHTASTIC_CHANNEL)",
+    )
     return parser.parse_args(argv)
 
 
@@ -595,6 +600,7 @@ def create_meshtastic_interface():
 
 def main(argv=None):
     args = parse_args(argv)
+    channel_index = args.channel if args.channel is not None else CHANNEL_INDEX
 
     if not acquire_lock():
         return
@@ -668,7 +674,7 @@ def main(argv=None):
 
                 interface.sendText(
                     text=msg,
-                    channelIndex=CHANNEL_INDEX,
+                    channelIndex=channel_index,
                 )
 
                 if not args.check:

@@ -160,6 +160,21 @@ pass the `--check` parameter:
 python water.py --check
 ```
 
+Use `--channel` to override `MESHTASTIC_CHANNEL` for one run:
+
+```sh
+python water.py --check --channel 2
+```
+
+The channel parameter also works for normal alert runs:
+
+```sh
+python water.py --channel 2
+```
+
+When `--channel` is omitted, the script uses the `MESHTASTIC_CHANNEL` value
+from `.env` or the environment.
+
 Check mode sends a status message even when a reading is below its warning
 threshold:
 
