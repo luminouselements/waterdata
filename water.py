@@ -125,6 +125,9 @@ SITE_CONFIG = {
 USGS_BASE_URL = (
     "https://api.waterdata.usgs.gov/ogcapi/v1/collections/latest-continuous/items"
 )
+USGS_MONITORING_LOCATION_BASE_URL = (
+    "https://waterdata.usgs.gov/monitoring-location"
+)
 
 # Meshtastic Configuration
 NODE_IP = os.environ.get("MESHTASTIC_NODE_IP", "192.168.50.49")
@@ -534,16 +537,23 @@ def _format_level_message(properties, header=None):
     series_message = f"↕ {series_label}\n" if series_label else ""
 
     threshold_used = severe_threshold if is_severe else warning_threshold
+    usgs_url = f"{USGS_MONITORING_LOCATION_BASE_URL}/{site_id}"
 
-    full_message = (
+    message_without_link = (
         f"{header}\n"
         f"📍 {short_area}\n"
         f"{series_message}"
         f"📅 Observed {parse_to_short_date(time_str)}\n"
         f"ⓘ Gage: {val:.2f} {unit} (Alert >= {threshold_used:.1f} {unit})"
     )
+    link_message = f"\n🔗 [USGS]({usgs_url})"
+    available_bytes = MAX_MESSAGE_BYTES - len(link_message.encode("utf-8"))
+    full_message = (
+        truncate_utf8_bytes(message_without_link, available_bytes)
+        + link_message
+    )
 
-    return truncate_utf8_bytes(full_message, MAX_MESSAGE_BYTES)
+    return full_message
 
 
 def format_alert_message(properties):

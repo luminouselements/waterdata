@@ -142,6 +142,7 @@ to the host's local timezone):
 📍 Sweetwater Crk (Tampa)
 📅 Observed Dec 7 3:30PM
 ⓘ Gage: 16.70 ft (Alert >= 16.5 ft)
+🔗 [USGS](https://waterdata.usgs.gov/monitoring-location/USGS-02306647)
 ```
 
 ## Run
@@ -167,11 +168,17 @@ threshold:
 📍 Sweetwater Crk (Tampa)
 📅 Observed Dec 7 3:30PM
 ⓘ Gage: 16.70 ft (Alert >= 16.5 ft)
+🔗 [USGS](https://waterdata.usgs.gov/monitoring-location/USGS-02306647)
 ```
 
 Check-mode broadcasts are not added to the alert cache, so they do not affect
 future alert deduplication. The normal `python water.py` invocation continues
 to send only new threshold alerts.
+
+The USGS API response does not provide a per-reading or per-event URL. The
+script constructs an official USGS monitoring-location link from each
+`monitoring_location_id` and adds it to the bottom of every alert and check
+message.
 
 Each run discovers recent continuous readings for Hillsborough County, keeps
 the latest reading for each configured site/parameter (and each explicitly
