@@ -61,6 +61,8 @@ already set by the process take precedence. Never commit `.env`.
 | `MAX_MESSAGE_LENGTH` | `200` | Maximum UTF-8 bytes in an alert message. |
 | `USGS_CACHE_FILE` | `/scripts/logs/processed_usgs.txt` | Path to the processed-observation cache. |
 | `MAX_CACHE_ENTRIES` | `500` | Maximum cache entries to retain. |
+| `USGS_ALERT_STATE_FILE` | `/scripts/logs/usgs_alert_state.json` | Per-location last-sent alert state used for falling-update control. |
+| `USGS_FALLING_UPDATE_FEET` | `0.0833` | Minimum drop within the same threshold band before another falling alert is sent; `0` disables suppression. |
 | `USGS_LOG_FILE` | `/scripts/logs/usgs_alerts.log` | Log file path. |
 | `USGS_LOCK_FILE` | `/scripts/logs/usgs_alerts_lock.pid` | Local run-lock path. |
 | `LOCK_EXPIRY_MINUTES` | `5` | Age after which a local lock is considered stale. |
@@ -175,6 +177,21 @@ python water.py --channel 2
 When `--channel` is omitted, the script uses the `MESHTASTIC_CHANNEL` value
 from `.env` or the environment.
 
+Use `--falling-update-feet` to override the configured minimum drop for one
+run:
+
+```sh
+python water.py --falling-update-feet 0.0833
+```
+
+The script keeps a separate state entry for each location or configured time
+series. The first alert for a location is always sent. A rise or unchanged
+level continues to use the existing hourly-update behavior. A decrease within
+the same advisory/warning band is sent only after the configured drop from the
+last sent level. Crossing from advisory to warning, or warning back to advisory,
+always sends immediately. Set `USGS_FALLING_UPDATE_FEET=0` or pass
+`--falling-update-feet 0` to retain the previous send-every-observation behavior.
+
 Check mode sends a status message even when a reading is below its warning
 threshold:
 
@@ -200,7 +217,8 @@ the latest reading for each configured site/parameter (and each explicitly
 configured time series), and adds explicit
 `USGS_SITES` entries such as the out-of-county Lake Tarpon Canal station.
 Readings below a station's warning threshold are skipped; each qualifying
-site/observation timestamp is broadcast once. Discovered sites without a
+site/observation timestamp is broadcast once unless falling-update suppression
+applies. Discovered sites without a
 `SITE_CONFIG` entry are logged and skipped. Logs and cache data are local
 runtime state; back them up only if you need to preserve deduplication history.
 

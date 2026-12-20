@@ -6,6 +6,7 @@ import logging
 import atexit
 import random
 import argparse
+import json
 from datetime import datetime, timedelta, timezone
 
 try:
@@ -146,6 +147,13 @@ MAX_MESSAGE_BYTES = int(os.environ.get("MAX_MESSAGE_LENGTH", "200"))
 # File Locations
 CACHE_FILE = os.environ.get("USGS_CACHE_FILE", "/scripts/logs/processed_usgs.txt")
 MAX_CACHE_ENTRIES = int(os.environ.get("MAX_CACHE_ENTRIES", "500"))
+STATE_FILE = os.environ.get(
+    "USGS_ALERT_STATE_FILE",
+    "/scripts/logs/usgs_alert_state.json",
+)
+FALLING_UPDATE_FEET = float(
+    os.environ.get("USGS_FALLING_UPDATE_FEET", "0.0833")
+)
 LOG_FILE = os.environ.get("USGS_LOG_FILE", "/scripts/logs/usgs_alerts.log")
 LOCK_FILE = os.environ.get("USGS_LOCK_FILE", "/scripts/logs/usgs_alerts_lock.pid")
 LOCK_EXPIRY_MINUTES = int(os.environ.get("LOCK_EXPIRY_MINUTES", "5"))
@@ -295,6 +303,82 @@ def save_processed_alert(alert_id):
                 f.write(f"{entry}\n")
     except Exception as e:
         logging.error(f"Error updating cache: {e}")
+
+
+def load_alert_state():
+    if not os.path.exists(STATE_FILE):
+        return {}
+    try:
+        with open(STATE_FILE, "r") as f:
+            state = json.load(f)
+        if not isinstance(state, dict):
+            raise ValueError("alert state root is not an object")
+        return state
+    except Exception as e:
+        logging.error(f"Error parsing alert state: {e}")
+        return {}
+
+
+def save_alert_state(state):
+    temporary_file = f"{STATE_FILE}.tmp"
+    try:
+        ensure_parent_directory(STATE_FILE)
+        with open(temporary_file, "w") as f:
+            json.dump(state, f, indent=2, sort_keys=True)
+            f.write("\n")
+        os.replace(temporary_file, STATE_FILE)
+    except Exception as e:
+        logging.error(f"Error updating alert state: {e}")
+
+
+def alert_state_key(site_id, properties):
+    series_id = properties.get("time_series_id")
+    series_labels = SITE_CONFIG[site_id].get("series_labels", {})
+    if series_id in series_labels:
+        return f"{site_id}:{series_id}"
+    return site_id
+
+
+def alert_category(value, config):
+    if value >= config["severe"]:
+        return "warning"
+    return "advisory"
+
+
+def nonnegative_float(value):
+    try:
+        parsed = float(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError("must be a number") from e
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or greater")
+    return parsed
+
+
+def should_send_falling_update(
+    state,
+    state_key,
+    value,
+    category,
+    falling_update_feet,
+):
+    if falling_update_feet <= 0:
+        return True
+
+    previous = state.get(state_key)
+    if not isinstance(previous, dict):
+        return True
+
+    try:
+        previous_value = float(previous["value"])
+    except (KeyError, TypeError, ValueError):
+        return True
+
+    if value >= previous_value:
+        return True
+    if category != previous.get("category"):
+        return True
+    return previous_value - value >= falling_update_feet - 1e-9
 
 
 def fetch_usgs_data(params, request_name):
@@ -578,6 +662,11 @@ def parse_args(argv=None):
         type=int,
         help="Meshtastic channel index for this run (overrides MESHTASTIC_CHANNEL)",
     )
+    parser.add_argument(
+        "--falling-update-feet",
+        type=nonnegative_float,
+        help="minimum drop within a threshold band before sending another alert",
+    )
     return parser.parse_args(argv)
 
 
@@ -601,6 +690,11 @@ def create_meshtastic_interface():
 def main(argv=None):
     args = parse_args(argv)
     channel_index = args.channel if args.channel is not None else CHANNEL_INDEX
+    falling_update_feet = (
+        args.falling_update_feet
+        if args.falling_update_feet is not None
+        else FALLING_UPDATE_FEET
+    )
 
     if not acquire_lock():
         return
@@ -613,6 +707,7 @@ def main(argv=None):
             return
 
         processed = set() if args.check else load_processed_alerts()
+        alert_state = {} if args.check else load_alert_state()
         messages = []
         readings = discover_active_site_readings()
         if readings is None:
@@ -623,7 +718,8 @@ def main(argv=None):
             site_id = props.get("monitoring_location_id")
             if site_id not in SITE_CONFIG:
                 continue
-            warning_threshold = SITE_CONFIG[site_id]["warn"]
+            config = SITE_CONFIG[site_id]
+            warning_threshold = config["warn"]
             obs_time = props.get("time", "")
             raw_val = props.get("value")
 
@@ -639,17 +735,28 @@ def main(argv=None):
                 continue
 
             if args.check:
-                messages.append((None, props))
+                messages.append((None, props, None, None))
                 continue
 
             # Keep separately configured time series independently deduplicated.
-            series_id = props.get("time_series_id")
-            if series_id in SITE_CONFIG[site_id].get("series_labels", {}):
-                alert_id = f"{site_id}:{series_id}:{obs_time}"
-            else:
-                alert_id = f"{site_id}:{obs_time}"
-            if alert_id not in processed:
-                messages.append((alert_id, props))
+            state_key = alert_state_key(site_id, props)
+            alert_id = f"{state_key}:{obs_time}"
+            category = alert_category(val, config)
+            if alert_id in processed:
+                continue
+            if not should_send_falling_update(
+                alert_state,
+                state_key,
+                val,
+                category,
+                falling_update_feet,
+            ):
+                logging.info(
+                    f"Suppressing falling update for {state_key}: "
+                    f"{val} ft; requires a {falling_update_feet:.4f} ft drop."
+                )
+                continue
+            messages.append((alert_id, props, state_key, category))
 
         if not messages:
             return
@@ -664,7 +771,7 @@ def main(argv=None):
         try:
             time.sleep(STABILIZATION_TIME)
 
-            for alert_id, props in messages:
+            for alert_id, props, state_key, category in messages:
                 if args.check:
                     msg = format_check_message(props)
                     logging.info(f"Broadcasting level check: {msg!r}")
@@ -679,6 +786,12 @@ def main(argv=None):
 
                 if not args.check:
                     save_processed_alert(alert_id)
+                    alert_state[state_key] = {
+                        "category": category,
+                        "time": props.get("time", ""),
+                        "value": float(props["value"]),
+                    }
+                    save_alert_state(alert_state)
                 time.sleep(BUFFER_CLEAR_TIME)
 
         finally:
