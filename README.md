@@ -212,6 +212,10 @@ script constructs an official USGS monitoring-location link from each
 `monitoring_location_id` and adds it to the bottom of every alert and check
 message.
 
+When a message exceeds `MAX_MESSAGE_LENGTH`, the script truncates the preceding
+header/location/observation details first. The complete gage reading and USGS
+link remain at the bottom of the message.
+
 Each run discovers recent continuous readings for Hillsborough County, keeps
 the latest reading for each configured site/parameter (and each explicitly
 configured time series), and adds explicit

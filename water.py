@@ -623,17 +623,27 @@ def _format_level_message(properties, header=None):
     threshold_used = severe_threshold if is_severe else warning_threshold
     usgs_url = f"{USGS_MONITORING_LOCATION_BASE_URL}/{site_id}"
 
-    message_without_link = (
+    prefix_message = (
         f"{header}\n"
         f"📍 {short_area}\n"
         f"{series_message}"
         f"📅 Observed {parse_to_short_date(time_str)}\n"
-        f"ⓘ Gage: {val:.2f} {unit} (Alert >= {threshold_used:.1f} {unit})"
+    )
+    gage_message = (
+        f"ⓘ Gage: {val:.2f} {unit} "
+        f"(Alert >= {threshold_used:.1f} {unit})"
     )
     link_message = f"\n🔗 [USGS]({usgs_url})"
-    available_bytes = MAX_MESSAGE_BYTES - len(link_message.encode("utf-8"))
+    available_bytes = (
+        MAX_MESSAGE_BYTES
+        - len(gage_message.encode("utf-8"))
+        - len(link_message.encode("utf-8"))
+        - 1
+    )
     full_message = (
-        truncate_utf8_bytes(message_without_link, available_bytes)
+        truncate_utf8_bytes(prefix_message, available_bytes).rstrip("\n")
+        + "\n"
+        + gage_message
         + link_message
     )
 
