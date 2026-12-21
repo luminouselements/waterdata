@@ -109,10 +109,11 @@ USGS, NWS, and local authorities before relying on alerts.
 | `USGS-02307498` | Lake Tarpon Canal (S-551), above and below structure | `63160` | 3.5 ft (NAVD88) | 5.0 ft (NAVD88) |
 
 `SITE_CONFIG` in `water.py` is the source of station labels, parameter codes,
-and thresholds. The Lake Tarpon Canal station uses parameter `63160`; both its
-“above structure” and “below structure” USGS time series are monitored
-independently with these thresholds and are identified separately in alerts.
-The other listed stations use `USGS_PARAMETER_CODE` (default `00065`).
+and thresholds. The Lake Tarpon Canal station uses parameter `63160` and
+monitors both its “above structure” and “below structure” USGS time series.
+The above-series alert is gated until the below-series reading reaches its
+severe threshold. The other listed stations use `USGS_PARAMETER_CODE`
+(default `00065`).
 
 ## Example payload
 

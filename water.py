@@ -63,13 +63,13 @@ SITE_CONFIG = {
     },
     "USGS-02304500": {
         "label": "Hillsborough R. (Tampa Dam)",
-        "warn": 23.0,
-        "severe": 24.0,
+        "warn": 23.5,
+        "severe": 25.0,
     },
     "USGS-02303330": {
         "label": "Hillsborough R. (Morris Br)",
         "warn": 30.5,
-        "severe": 32.0,
+        "severe": 32.5,
     },
     "USGS-02303000": {
         "label": "Hillsborough R. (Zephyrhills)",
@@ -94,7 +94,7 @@ SITE_CONFIG = {
     "USGS-02307000": {
         "label": "Rocky Crk (Sulphur Springs)",
         "warn": 7.5,
-        "severe": 9.0,
+        "severe": 9.5,
     },
     "USGS-02306654": {
         "label": "Henry St Canal (Tampa)",
@@ -103,8 +103,8 @@ SITE_CONFIG = {
     },
     "USGS-02301740": {
         "label": "N. Archie Crk (Progress Blvd)",
-        "warn": 5.0,
-        "severe": 6.5,
+        "warn": 14.5,
+        "severe": 16.0,
     },
     "USGS-02300554": {
         "label": "Little Manatee (Shell Pt)",
@@ -119,6 +119,11 @@ SITE_CONFIG = {
         "series_labels": {
             "f38a57ccac5a426e8388b8507fa9bbce": "above structure",
             "c26ccd8dfe3c4b91918bb37662711683": "below structure",
+        },
+        "gate_series": {
+            "target": "f38a57ccac5a426e8388b8507fa9bbce",
+            "trigger": "c26ccd8dfe3c4b91918bb37662711683",
+            "min_category": "warning",
         },
     },
 }
@@ -456,7 +461,12 @@ def keep_latest_reading(readings, site_id, properties):
 
 
 def is_configured_time_series(site_id, properties):
-    series_labels = SITE_CONFIG.get(site_id, {}).get("series_labels", {})
+    config = SITE_CONFIG.get(site_id, {})
+    selected_series_id = config.get("selected_series_id")
+    if selected_series_id:
+        return properties.get("time_series_id") == selected_series_id
+
+    series_labels = config.get("series_labels", {})
     return not series_labels or properties.get("time_series_id") in series_labels
 
 
@@ -542,7 +552,10 @@ def discover_active_site_readings():
                 site_id,
             )
             continue
-        if site_id in readings:
+        if any(
+            key == site_id or key.startswith(f"{site_id}:")
+            for key in readings
+        ):
             continue
 
         parameter_code = str(config.get("parameter_code", USGS_PARAMETER_CODE))
@@ -747,6 +760,30 @@ def main(argv=None):
             if args.check:
                 messages.append((None, props, None, None))
                 continue
+
+            gate = config.get("gate_series")
+            series_id = props.get("time_series_id")
+            if gate and series_id == gate["target"]:
+                trigger_key = f"{site_id}:{gate['trigger']}"
+                trigger_props = readings.get(trigger_key)
+                try:
+                    trigger_val = (
+                        float(trigger_props["value"]) if trigger_props else None
+                    )
+                except (KeyError, TypeError, ValueError):
+                    trigger_val = None
+
+                if (
+                    trigger_val is None
+                    or alert_category(trigger_val, config)
+                    != gate["min_category"]
+                ):
+                    logging.info(
+                        f"Suppressing {site_id}:{series_id} ({val} ft); "
+                        f"waiting for {trigger_key} to reach severe "
+                        f"({config['severe']} ft)."
+                    )
+                    continue
 
             # Keep separately configured time series independently deduplicated.
             state_key = alert_state_key(site_id, props)
